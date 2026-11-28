@@ -115,6 +115,10 @@ struct FakeState {
     std::map<int, FakeAnimation> animations;
     std::map<int, FakeCanvas> canvases;
     std::map<int, FakeValue> values;
+    /* The cut-out (Graph::cutout): on, its rect and the stencil quad's effect. */
+    bool cut_on = false;
+    Rect cut;
+    int cut_fx = 0;
 };
 
 class FakeGraph : public Graph {
@@ -571,6 +575,17 @@ public:
         const int v = view(r, p, camera);
         pending.views[v].canvas = c;
         return v;
+    }
+
+    bool refuse_cutout = false;   /* cutout() refused, as a backend without a stencil */
+    bool cutout(int effect, const Rect *r) override
+    {
+        if (refuse_cutout)
+            return false;
+        pending.cut_on = r && r->w && r->h;
+        pending.cut = pending.cut_on ? *r : Rect();
+        pending.cut_fx = effect;
+        return true;
     }
 
     bool flush(uint64_t tag) override

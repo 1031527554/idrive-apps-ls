@@ -367,6 +367,14 @@ public:
      * flush carries it. */
     void touch(Layer *l);
 
+    /* The target's cut-out (graph.h Graph::cutout): while set, none of the
+     * service's layers on it draw inside r, so the display's own content
+     * shows through (a pop-up). One a target, the last set wins; owner's
+     * goes with owner (remove_owner). Null r: none (only owner's). False
+     * with *err when the display can't cut one; kept all the same, for the
+     * target's next scene. */
+    bool cutout(uint64_t owner, int target, const Rect *r, std::string *err);
+
     /* A scene content, owned by a client (above); 0 with *err when the
      * target has one already. */
     uint32_t add_scene(uint64_t owner, int target, const SceneSource &src, bool contend, std::string *err);
@@ -651,6 +659,9 @@ private:
         bool flushing = false;   /* slots_->flushing() at the last render() */
         int64_t key_tokens = 0;  /* its key bucket's bytes (refill_keys()) */
         std::unique_ptr<Graph> graph;
+        /* The cut-out (cutout()): its rect and who set it (0: none). */
+        Rect cut;
+        uint64_t cut_owner = 0;
         /* Or the scene of a scene content's file: which content's, its
          * serial, and its files' bytes. */
         std::unique_ptr<FileScene> file;
@@ -918,6 +929,7 @@ private:
     bool edge_effects();
     /* The edge of the host whose rect holds e's video on target ti, or none. */
     VideoEdge edge_for(int ti, const Entry &e) const;
+    int cut_fx_ = 0;   /* the cut-out's stencil quad (cutout()), compiled at the first */
     int atlas_view_fx_ = 0, block_view_fx_ = 0;   /* the composite's, made with the first one */
     std::string plan_error_;   /* why the last reconcile changed nothing; logged once */
     std::map<uint32_t, Entry> layers_;
