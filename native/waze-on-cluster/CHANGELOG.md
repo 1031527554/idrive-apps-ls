@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.14.23
+
 The cluster and HUD map flush late paced frames and idle frames on time on iDrive 7 instead of waiting for the next packet to arrive.
 
 ## 0.14.22
