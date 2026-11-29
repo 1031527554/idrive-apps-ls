@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.6.20
+
 The app opens faster and uses less background CPU and memory by preparing the Logs QR code only when Logs is opened and backing off driver-profile checks when no user is signed in.
 
 ## 0.6.19

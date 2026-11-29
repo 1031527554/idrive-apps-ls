@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.14.22
+
 Maps on the cluster and HUD use less CPU, memory, and flash wear while streaming and idling, with faster HUD and hosted-map scaling, smaller installed binaries, and fixes for mismatched-size frames, hosted-map scaling warnings, and Save logs memory spikes.
 
 ## 0.14.21
