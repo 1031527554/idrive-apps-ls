@@ -7,7 +7,6 @@
 
 #include <atomic>
 #include <chrono>
-#include <condition_variable>
 #include <cstdint>
 #include <functional>
 #include <memory>
@@ -252,8 +251,6 @@ private:
     HeartbeatTracker hb_;
     mutable std::mutex hbMutex_;    // hb_
     std::mutex hbReportMutex_;      // a tracker decision and its onHeartbeat
-    std::mutex stopMutex_;
-    std::condition_variable stopCv_;
     std::atomic<bool> running_{false};
     std::thread heartbeat_;
 };

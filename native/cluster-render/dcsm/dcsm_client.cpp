@@ -175,11 +175,7 @@ void Client::start() {
 }
 
 void Client::stop() {
-    {
-        std::lock_guard<std::mutex> l(stopMutex_);
-        if (!running_.exchange(false)) return;
-    }
-    stopCv_.notify_all();
+    if (!running_.exchange(false)) return;
     heartbeat_.join();
     app_->unsubscribe(kService, kInstance, kEventgroup);
     for (vsomeip::event_t e :
@@ -286,7 +282,11 @@ void Client::onMessage(const std::shared_ptr<vsomeip::message> &m) {
 }
 
 // Sends heartbeat(clientID, counter, CLOCK_MONOTONIC ns) while Dcsm2 is
-// available, the counter counting up from 0, as HmiMain3D does.
+// available, the counter counting up from 0, as HmiMain3D does. The loop
+// sleeps rather than waiting on a condition variable: on the iDrive 7 unit
+// the system libstdc++ creates condition variables on CLOCK_MONOTONIC while
+// a timed wait compiled from the build toolchain's headers passes a
+// CLOCK_REALTIME deadline, so the wait would not return for decades.
 void Client::heartbeatLoop() {
     uint32_t counter = 0;
     uint8_t buf[20];
@@ -309,8 +309,7 @@ void Client::heartbeatLoop() {
             send(kHeartbeat, buf, sizeof buf, request);
             if (request) checkHeartbeatSilence();
         }
-        std::unique_lock<std::mutex> l(stopMutex_);
-        stopCv_.wait_for(l, kHeartbeatPeriod, [this] { return !running_.load(); });
+        std::this_thread::sleep_for(kHeartbeatPeriod);
     }
 }
 
