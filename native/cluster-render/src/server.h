@@ -138,6 +138,7 @@ private:
     bool stencil_ok(const LayerParams &p) const;
     /* A scene file on a target (PROTOCOL.md "Scene files"), and its edits. */
     void op_scene(Client &c, const cr::Json &j);
+    void op_cutout(Client &c, const cr::Json &j);
     void op_edit(Client &c, uint32_t ref, const cr::Json &j);
     /* The scene ref, or with into the client's layers there, hosts a target
      * (PROTOCOL.md "host", "Hosting from layers"). */
