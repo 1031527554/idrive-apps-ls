@@ -17,7 +17,7 @@
  * the list's mtime after every later boot time. mgu-deploy's status reports
  * pending restarts by the same rule. It is for starting a service again after
  * it ended, where a wrong yes costs little: recmgr restarts the head unit for
- * that end anyway. A kill goes by recmgrLoaded alone.
+ * that end anyway. patchd's own kill of CarPlay goes by recmgrLoaded alone.
  *
  * Node 8 on the unit. No dependencies.
  */
@@ -43,9 +43,10 @@ function readText(f) { try { return fs.readFileSync(f, 'utf8'); } catch (e) { re
 function readJson(f) { try { return JSON.parse(readText(f)); } catch (e) { return null; } }
 
 /* text stands as mgu-deploy noted it in a boot other than id. Each write of
- * the list by mgu-deploy notes the boot it was written in, so a record of an
- * earlier boot means the list has not been written since that boot, and
- * recmgr loaded text at this one. */
+ * the list by mgu-deploy notes the boot it was written in, just after the
+ * write and unless noting it fails, so a record of an earlier boot means the
+ * list has not been written since that boot, and recmgr loaded text at this
+ * one. */
 function seenBefore(text, id) {
     var seen = readJson(RECMGR_SEEN);
     return !!(id && seen && typeof seen.boot === 'string' && seen.boot && seen.boot !== id &&
