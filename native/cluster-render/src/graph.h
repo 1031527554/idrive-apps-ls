@@ -733,7 +733,9 @@ public:
      * display's own). A quad of effect (any; its colour is never written)
      * marks each rect first in every 2D pass, by the stencil and the depth
      * buffer, and every quad skips marked pixels, a mesh part by the stencil
-     * alone. Empty rects: none. False where it was refused. */
+     * alone; each 2D pass after the first begins by setting the depth over the
+     * scene to the far plane's. Empty rects: none. False where it was
+     * refused. */
     virtual bool cutout(int effect, const std::vector<Rect> &rects)
     {
         (void)effect;

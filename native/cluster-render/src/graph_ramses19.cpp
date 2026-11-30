@@ -2047,7 +2047,7 @@ private:
                 if (cut_group_) main_.segments[i].pass->removeRenderGroup(*cut_group_);
                 if (i && reset_group_) main_.segments[i].pass->removeRenderGroup(*reset_group_);
             }
-            if (reset_mesh_) scene_->destroy(*reset_mesh_);
+            if (reset_mesh_) drop_cut_quad(reset_mesh_);
             if (reset_group_) scene_->destroy(*reset_group_);
             if (cut_group_) scene_->destroy(*cut_group_);
             cut_group_ = reset_group_ = nullptr;
@@ -2069,7 +2069,7 @@ private:
     {
         ramses::MeshNode *mesh = make_cut_quad(effect, true);
         if (!mesh || !ok(cut_group_->addMeshNode(*mesh, (int32_t)cut_meshes_.size()))) {
-            if (mesh) scene_->destroy(*mesh);
+            if (mesh) drop_cut_quad(mesh);
             log_warn("ramses: a cut-out's quad was refused");
             return false;
         }
@@ -2107,6 +2107,17 @@ private:
         if (geo) scene_->destroy(*geo);
         if (app) scene_->destroy(*app);
         return nullptr;
+    }
+
+    /* A make_cut_quad() quad that was refused, with its appearance and
+     * binding. */
+    void drop_cut_quad(ramses::MeshNode *mesh)
+    {
+        ramses::Appearance *app = mesh->getAppearance();
+        ramses::GeometryBinding *geo = mesh->getGeometryBinding();
+        scene_->destroy(*mesh);
+        if (geo) scene_->destroy(*geo);
+        if (app) scene_->destroy(*app);
     }
 
     /* Puts every quad and view in its pass, in draw order (plan_passes). */
