@@ -1,12 +1,13 @@
 #!/usr/bin/env node
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Robert Nisipeanu
-/* Proves recmgr_list.js's recmgrLoaded: an at-boot copy of this boot decides
- * alone; a list mgu-deploy noted in an earlier boot (recmgr-seen.json) counts
- * as loaded whatever the clock says, also with the list's mtime after this
- * boot's start; a record of this boot, of other bytes or malformed leaves it
- * to the list's mtime against the boot's start; a name the list does not
- * hold is never loaded.
+/* Proves recmgr_list.js's recmgrLoaded and recmgrLoadedOrSeen: an at-boot
+ * copy of this boot decides alone; for recmgrLoadedOrSeen a list mgu-deploy
+ * noted in an earlier boot (recmgr-seen.json) counts as loaded whatever the
+ * clock says, also with the list's mtime after this boot's start, while
+ * recmgrLoaded goes by the mtime; a record of this boot, of other bytes or
+ * malformed leaves both to the list's mtime against the boot's start; a name
+ * the list does not hold is never loaded.
  *
  *   node recmgr_list_test.js
  */
@@ -57,24 +58,24 @@ function world(w) {
 
 var BEHIND = 3600, BEFORE = -3600;
 var cases = [
-    ['list older than the boot, no record', { list: LISTED, mtime: BEFORE }, true],
-    ['list after the boot (clock behind), no record', { list: LISTED, mtime: BEHIND }, false],
-    ['clock behind, list noted in an earlier boot', { list: LISTED, mtime: BEHIND, seen: { boot: EARLIER, sha256: sha(LISTED) } }, true],
-    ['clock behind, list noted in this boot only', { list: LISTED, mtime: BEHIND, seen: { boot: BOOT, sha256: sha(LISTED) } }, false],
-    ['list older than the boot, noted in this boot', { list: LISTED, mtime: BEFORE, seen: { boot: BOOT, sha256: sha(LISTED) } }, true],
-    ['clock behind, record of other bytes', { list: LISTED, mtime: BEHIND, seen: { boot: EARLIER, sha256: sha(STOCK) } }, false],
-    ['clock behind, record with no boot', { list: LISTED, mtime: BEHIND, seen: { boot: '', sha256: sha(LISTED) } }, false],
-    ['clock behind, record with a boot that is no string', { list: LISTED, mtime: BEHIND, seen: { boot: 1, sha256: sha(LISTED) } }, false],
-    ['clock behind, record not JSON', { list: LISTED, mtime: BEHIND, seen: '{"boot":' }, false],
-    ['clock behind, no boot id', { list: LISTED, mtime: BEHIND, boot: '', seen: { boot: EARLIER, sha256: sha(LISTED) } }, false],
+    ['list older than the boot, no record', { list: LISTED, mtime: BEFORE }, [true, true]],
+    ['list after the boot (clock behind), no record', { list: LISTED, mtime: BEHIND }, [false, false]],
+    ['clock behind, list noted in an earlier boot', { list: LISTED, mtime: BEHIND, seen: { boot: EARLIER, sha256: sha(LISTED) } }, [false, true]],
+    ['clock behind, list noted in this boot only', { list: LISTED, mtime: BEHIND, seen: { boot: BOOT, sha256: sha(LISTED) } }, [false, false]],
+    ['list older than the boot, noted in this boot', { list: LISTED, mtime: BEFORE, seen: { boot: BOOT, sha256: sha(LISTED) } }, [true, true]],
+    ['clock behind, record of other bytes', { list: LISTED, mtime: BEHIND, seen: { boot: EARLIER, sha256: sha(STOCK) } }, [false, false]],
+    ['clock behind, record with no boot', { list: LISTED, mtime: BEHIND, seen: { boot: '', sha256: sha(LISTED) } }, [false, false]],
+    ['clock behind, record with a boot that is no string', { list: LISTED, mtime: BEHIND, seen: { boot: 1, sha256: sha(LISTED) } }, [false, false]],
+    ['clock behind, record not JSON', { list: LISTED, mtime: BEHIND, seen: '{"boot":' }, [false, false]],
+    ['clock behind, no boot id', { list: LISTED, mtime: BEHIND, boot: '', seen: { boot: EARLIER, sha256: sha(LISTED) } }, [false, false]],
     ['at-boot copy of this boot without the name decides over the record',
-        { list: LISTED, mtime: BEFORE, atBoot: { boot: BOOT, text: STOCK }, seen: { boot: EARLIER, sha256: sha(LISTED) } }, false],
+        { list: LISTED, mtime: BEFORE, atBoot: { boot: BOOT, text: STOCK }, seen: { boot: EARLIER, sha256: sha(LISTED) } }, [false, false]],
     ['at-boot copy of this boot with the name, clock behind',
-        { list: LISTED, mtime: BEHIND, atBoot: { boot: BOOT, text: LISTED } }, true],
+        { list: LISTED, mtime: BEHIND, atBoot: { boot: BOOT, text: LISTED } }, [true, true]],
     ['at-boot copy of an earlier boot is ignored, record decides',
-        { list: LISTED, mtime: BEHIND, atBoot: { boot: EARLIER, text: STOCK }, seen: { boot: EARLIER, sha256: sha(LISTED) } }, true],
-    ['name not in the list, record of it', { list: STOCK, mtime: BEFORE, seen: { boot: EARLIER, sha256: sha(STOCK) } }, false],
-    ['no list', { list: null, seen: { boot: EARLIER, sha256: sha(LISTED) } }, false],
+        { list: LISTED, mtime: BEHIND, atBoot: { boot: EARLIER, text: STOCK }, seen: { boot: EARLIER, sha256: sha(LISTED) } }, [false, true]],
+    ['name not in the list, record of it', { list: STOCK, mtime: BEFORE, seen: { boot: EARLIER, sha256: sha(STOCK) } }, [false, false]],
+    ['no list', { list: null, seen: { boot: EARLIER, sha256: sha(LISTED) } }, [false, false]],
 ];
 
 var fails = 0;
@@ -85,8 +86,8 @@ function ok(name, cond, detail) {
 
 cases.forEach(function (c) {
     world(c[1]);
-    var got = recmgr.recmgrLoaded('carplay');
-    ok(c[0], got === c[2], 'recmgrLoaded gave ' + got);
+    var got = [recmgr.recmgrLoaded('carplay'), recmgr.recmgrLoadedOrSeen('carplay')];
+    ok(c[0], got[0] === c[2][0] && got[1] === c[2][1], 'recmgrLoaded, recmgrLoadedOrSeen gave ' + got.join(', '));
 });
 
 /* The record's sha256 is mgu-deploy's: of the list read as UTF-8 and encoded
@@ -96,9 +97,9 @@ fs.writeFileSync(CONF, bytes);
 fs.utimesSync(CONF, BOOT_S + BEHIND, BOOT_S + BEHIND);
 rm(AT_BOOT);
 fs.writeFileSync(SEEN, JSON.stringify({ boot: EARLIER, sha256: sha(fs.readFileSync(CONF, 'utf8')) }) + '\n');
-ok('list with a byte that is no UTF-8, noted as mgu-deploy notes it', recmgr.recmgrLoaded('carplay') === true, 'not loaded');
+ok('list with a byte that is no UTF-8, noted as mgu-deploy notes it', recmgr.recmgrLoadedOrSeen('carplay') === true, 'not loaded');
 fs.writeFileSync(SEEN, JSON.stringify({ boot: EARLIER, sha256: crypto.createHash('sha256').update(bytes).digest('hex') }) + '\n');
-ok('a record of the raw bytes, which mgu-deploy never writes, is not the list', recmgr.recmgrLoaded('carplay') === false, 'loaded');
+ok('a record of the raw bytes, which mgu-deploy never writes, is not the list', recmgr.recmgrLoadedOrSeen('carplay') === false, 'loaded');
 
 console.log(fails ? fails + ' failed' : 'all passed');
 process.exit(fails ? 1 : 0);
