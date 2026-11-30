@@ -1913,6 +1913,7 @@ bool Compositor::cutout(uint64_t owner, int target, uint32_t id, const Rect *r, 
         if (apply_cuts(t))
             return true;
         t.cuts[key] = was;
+        apply_cuts(t);
         *err = "the display refused the cut-outs";
         return false;
     }

@@ -528,7 +528,7 @@ video, image or mesh layer's `set` they are ignored.
 A `blend_*` field changes the preset it is sent with (or the look the layer
 has) into a custom one; with `blend` `none` it is refused. The factors are
 the ones RAMSES 19 has: no colour or constant factors, on iDrive 7 and
-iDrive 8 alike. A quad tests no depth and culls nothing; an effect layer's
+iDrive 8 alike. A quad tests no depth (but see [cut-outs](#cut-outs)) and culls nothing; an effect layer's
 `depth` and `cull` fields are ignored. Every value is checked before the
 renderer sees it: a name outside these is refused with an `error` event
 and nothing is made.
@@ -539,7 +539,8 @@ part covers, as an opaque layer there would. A part's depth test sees only
 its own layer's depth: each mesh layer's pass clears depth first.
 
 Stencil fields on screen, or in a canvas without `depth`, are refused: the
-display's stencil belongs to every scene it draws.
+display's stencil belongs to every scene it draws ([cut-outs](#cut-outs)
+mark it).
 
 ### Mipmaps and samplers
 
@@ -1100,20 +1101,23 @@ target's scenes. The rect is in target pixels, cut to the target.
 
 They are drawn with the stencil and the depth buffer (`graph.h`
 `Graph::cutout`): first in each 2D pass of the target, a quad over each rect
-writes the stencil value 0xc5 and the layers' own depth, its colour never
-written, and every quad drawn on the target skips those pixels by either
-test, a mesh layer's parts by the stencil. While there are cut-outs those
-tests replace a quad's own stencil and depth [render state](#render-state).
-Layers in [canvases](#canvases) are not cut; the canvas's picture on the
-target is. A scene file's own drawing is not cut either, only the layers
-over it. On the iDrive 7 KOMBI (G20, November 2026) the stencil alone cut
+writes the stencil value 0xc5 and a depth nearer than every layer's, its
+colour never written, and every quad drawn on the target skips those pixels
+by either test, a mesh layer's parts by the stencil. While there are
+cut-outs those tests replace a quad's own stencil and depth [render
+state](#render-state). Layers in [canvases](#canvases) are not cut; the
+canvas's picture on the target is. A scene file's own drawing is not cut
+either, but a pass of it drawn over the layers that tests depth is, inside
+the rects. On the iDrive 7 KOMBI (G20, November 2026) the stencil alone cut
 nothing and the depth test cuts: a Check Control pop-up of the cluster's own
 showed through a layout covering the panel. Where the display has no stencil
-buffer, as there, a mesh layer's parts are cut only by their own depth test
-against the cut-out's depth: a part that tests no depth draws in the
-cut-out.
-Refused with `this display can't cut layers` on iDrive 8, whose hello has
-`cutout` 0. An error names the target when it is unknown.
+buffer, as there, depth alone cuts: a quad whose `translate` or `scale`
+animation brings it nearer (a translate's third value above 0.5, or a
+scale's below 0.5) draws in the cut-out, and a mesh layer's parts are cut
+only by their own depth test, where the display keeps the cut-outs' depth
+for their pass (a part that tests no depth is not cut). Refused with `this
+display can't cut layers` on iDrive 8, whose hello has `cutout` 0. An error
+names the target when it is unknown.
 
 ## Service to client
 

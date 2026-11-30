@@ -34,24 +34,24 @@ ramses::ETextureAddressMode wrap19(Wrap w)
  * content is unlikely to leave in the buffer. */
 const uint32_t kCutoutRef = 0xc5;
 
-/* The cut-outs' quads' z: a quad's own (lay_out()), so both come to the
- * same depth, exactly (a 2D camera, every quad turned about z only). */
-const float kCutZ = -1.0f;
+/* The cut-outs' quads' depth: nearer the 2D camera (looking down -z from 0,
+ * near 0.1) than the quads at -1, and than a quad an animation moves less
+ * than halfway out of that plane. */
+const float kCutZ = -0.5f;
 
 /* A quad's or a part's tests while there are cut-outs: skip their pixels by
- * the stencil, and a quad by depth too, failing only where the depth is the
- * cut-outs' own (so a mesh layer's or a scene file's nearer depth hides no
- * quad). Both, as the iDrive 7 KOMBI cut nothing by the stencil alone
- * (November 2026). A part keeps its own depth. Off: no test, which is a
- * target's quad's and part's own (on the target the stencil fields are
- * refused and a quad tests no depth). */
+ * the stencil, and a quad by depth too (farther than kCutZ, which the
+ * cut-outs' quads write). Both, as the iDrive 7 KOMBI cut nothing by the
+ * stencil alone (November 2026). A part keeps its own depth test. Off: no
+ * test, which is a target's quad's and part's own (on the target the
+ * stencil fields are refused and a quad tests no depth). */
 bool cut(ramses::Appearance &app, bool on, bool quad)
 {
     return ok(app.setStencilFunction(on ? ramses::EStencilFunc_NotEqual : ramses::EStencilFunc_Disabled, kCutoutRef,
                                      0xff)) &&
            ok(app.setStencilOperation(ramses::EStencilOperation_Keep, ramses::EStencilOperation_Keep,
                                       ramses::EStencilOperation_Keep)) &&
-           (!quad || ok(app.setDepthFunction(on ? ramses::EDepthFunc_NotEqual : ramses::EDepthFunc_Disabled)));
+           (!quad || ok(app.setDepthFunction(on ? ramses::EDepthFunc_LessEqual : ramses::EDepthFunc_Disabled)));
 }
 
 ramses::ETextureSamplingMethod sampling19(Sampling s)

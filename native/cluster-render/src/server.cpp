@@ -1369,6 +1369,10 @@ void Server::op_cutout(Client &c, const cr::Json &j)
         error(c, "cutout", 0, err);
         return;
     }
+    if (id != (double)(int)id) {
+        error(c, "cutout", 0, "id is a whole number from 0 to 255");
+        return;
+    }
     Rect r;
     r.x = (int32_t)x;
     r.y = (int32_t)y;
