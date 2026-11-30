@@ -560,9 +560,11 @@ ends:
 So `patchd` restarts CarPlay itself only when both are in effect:
 
 - `carplay` is in both `[Whitelist]` and `[WhitelistExitSuccess]` of
-  `/etc/recmgr-restartlist.conf` as recmgr loaded it this boot (the file
-  while it is older than the boot, else the deploy tool's copy taken at
-  boot; `recmgr_list.js`);
+  `/etc/recmgr-restartlist.conf` as recmgr loaded it this boot (the deploy
+  tool's copy taken at boot when it wrote the list this boot; else the file
+  when the deploy tool's `recmgr-seen.json` notes its bytes in an earlier
+  boot, whatever the clock says, or when it is older than the boot;
+  `recmgr_list.js`);
 - systemd loaded the tool's drop-in
   `/etc/systemd/system/carplay.service.d/50-waze-on-cluster.conf`
   (`systemctl show carplay.service -p DropInPaths` names it), whose
