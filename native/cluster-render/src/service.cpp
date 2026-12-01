@@ -38,6 +38,7 @@ Service::Service(Gpu *gpu, Port *port, const ServiceConfig &cfg) : cfg_(cfg), sl
             log_info("%s", trace_.recent_text().c_str());
         gov->evidence(e, now_ms, detail);
     };
+    slots_.on_display_gone = [this](int64_t) { log_info("%s", trace_.recent_text().c_str()); };
     slots_.budget_text = [gov]() {
         return "cap " + std::to_string((unsigned long long)(gov->cap() / 1024)) + " ceiling " +
                std::to_string((unsigned long long)(gov->ceiling() / 1024));

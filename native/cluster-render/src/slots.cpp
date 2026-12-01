@@ -523,6 +523,8 @@ void SlotManager::log_incident(int i, TargetState s, Holder h, const std::string
     log_warn("INCIDENT target %s lost: %s%s, since-shown %lld s", specs_[i].name.c_str(), why.c_str(), budget.c_str(),
              (long long)(t.incident_shown_ms / 1000));
     t.incident_logged = true;
+    if (s == TargetState::Unavailable)
+        gone_logged_ = true;
 }
 
 void SlotManager::set(int i, TargetState s, Holder h, const std::string &reason, int64_t now_ms, int64_t retry_ms)
@@ -986,6 +988,7 @@ void SlotManager::on_availability(bool up, int64_t now_ms)
     }
     for (Target &t : t_)
         t.verdict = false;
+    gone_logged_ = false;
     /* The display is gone, and with it every mapping: nothing to release. */
     for (size_t i = 0; i < t_.size(); i++) {
         t_[i].requested = false;
@@ -998,6 +1001,9 @@ void SlotManager::on_availability(bool up, int64_t now_ms)
         set((int)i, t_[i].wanted ? TargetState::Unavailable : TargetState::Idle, Holder::None,
             t_[i].wanted ? "display service not available" : "", now_ms);
     }
+    if (gone_logged_ && on_display_gone)
+        on_display_gone(now_ms);
+    gone_logged_ = false;
 }
 
 void SlotManager::on_shown(uint64_t scene_id, int64_t now_ms)

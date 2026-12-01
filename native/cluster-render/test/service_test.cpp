@@ -4570,6 +4570,21 @@ int main()
         std::string first;
         std::getline(in, first);
         ok("a removal at 5000: the 30 s before logged, 4500 remembered", trace && first == "ceiling_kb 4500");
+        const uint64_t cap = lr.svc->compositor().governor().cap();
+        lines.clear();
+        cld::log_lines_since(&seq, &lines);
+        lr.svc->slots().on_display_gone(lr.now);
+        lines.clear();
+        cld::log_lines_since(&seq, &lines);
+        int traces = 0;
+        for (const std::string &l : lines)
+            traces += l.find("upload: the ") != std::string::npos && l.find(" s before, oldest first:") != std::string::npos;
+        lr.pump(1100);
+        std::ifstream in2(file);
+        std::string first2;
+        std::getline(in2, first2);
+        ok("the display service gone with a target shown: the 30 s before logged once, the cap and the ceiling kept",
+           traces == 1 && lr.svc->compositor().governor().cap() == cap && first2 == "ceiling_kb 4500");
         lr.svc.reset();
         if (std::system(("rm -rf " + dir).c_str()) != 0)
             std::printf("cleanup failed\n");

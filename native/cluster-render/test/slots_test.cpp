@@ -467,6 +467,62 @@ static void availability()
     ok("an unwanted target stays idle throughout", r.state(1) == TargetState::Idle);
 }
 
+/* on_display_gone: once per loss of the display service with a target
+ * shown, never with nothing shown. */
+static void display_gone_callback()
+{
+    Rig r;
+    int calls = 0;
+    r.m.on_display_gone = [&calls](int64_t) { calls++; };
+    r.m.want(0, true, true);
+    r.m.want(1, true, false);
+    r.m.tick(r.now);
+    r.m.on_shown(kMapScene, r.now);
+    r.m.on_shown(kPanelScene, r.now);
+    joined();
+    r.port.up = false;
+    r.m.on_availability(false, r.now);
+    ok("two targets shown when the display service goes: called once", calls == 1);
+    r.m.on_availability(false, r.now);
+    ok("a duplicate notice: not again", calls == 1);
+    r.port.up = true;
+    r.m.on_availability(true, r.now);
+    r.run(1100);
+    r.port.up = false;
+    r.m.on_availability(false, r.now);
+    ok("gone again before anything was shown: not called", calls == 1);
+
+    Rig n;   /* nothing wanted: the car switched off with no map */
+    int ncalls = 0;
+    n.m.on_display_gone = [&ncalls](int64_t) { ncalls++; };
+    n.port.up = false;
+    n.m.on_availability(false, n.now);
+    ok("nothing shown: not called", ncalls == 0);
+
+    Rig a;   /* asked for, not shown yet */
+    int acalls = 0;
+    a.m.on_display_gone = [&acalls](int64_t) { acalls++; };
+    a.m.want(0, true, true);
+    a.m.tick(a.now);
+    joined();
+    a.port.up = false;
+    a.m.on_availability(false, a.now);
+    ok("requested, not shown: not called", acalls == 0 && a.state(0) == TargetState::Unavailable);
+
+    Rig l;   /* shown, then lost to a slot lock before the service went */
+    int lcalls = 0;
+    l.m.on_display_gone = [&lcalls](int64_t) { lcalls++; };
+    l.m.want(0, true, true);
+    l.m.tick(l.now);
+    l.m.on_shown(kMapScene, l.now);
+    joined();
+    l.slot(kMapSlot, 0, kMapScene);
+    l.m.on_lost(kMapScene, "unmapped", l.now);
+    l.port.up = false;
+    l.m.on_availability(false, l.now);
+    ok("lost to a slot lock first (a switch-off): not called", lcalls == 0);
+}
+
 static void shared_scene_id()
 {
     Rig r;
@@ -3314,6 +3370,8 @@ static void incident_lines()
        waits && incidents().find("INCIDENT target map lost: taken by the stock HMI, ") == 0);
 
     Rig a;   /* the display service gone before that report */
+    int gone = 0;
+    a.m.on_display_gone = [&gone](int64_t) { gone++; };
     a.m.want(0, true, true);
     a.m.tick(a.now);
     a.m.on_shown(kMapScene, a.now);
@@ -3323,8 +3381,8 @@ static void incident_lines()
     incidents();
     a.port.up = false;
     a.m.on_availability(false, a.now);
-    ok("the display service gone before the report decides: logged then, once",
-       incidents() == "INCIDENT target map lost: display service gone, since-shown 1 s\n");
+    ok("the display service gone before the report decides: logged then, once, on_display_gone with it",
+       incidents() == "INCIDENT target map lost: display service gone, since-shown 1 s\n" && gone == 1);
     joined();
 }
 
@@ -4534,6 +4592,7 @@ int main()
     idle_precheck();
     busy_refusal_unknown_holder();
     availability();
+    display_gone_callback();
     shared_scene_id();
     request_gap();
     lost_while_lingering();
