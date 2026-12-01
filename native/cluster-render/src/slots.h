@@ -630,6 +630,11 @@ public:
     /* The upload cap and ceiling for incident lines ("cap 5000 ceiling
      * 5500"). Unset: left out. */
     std::function<std::string()> budget_text;
+    /* The display service went away and a target's loss was logged with
+     * it as an INCIDENT ("display service gone"): called once per loss,
+     * after those lines. A loss with nothing shown (the car switched off, a
+     * parked wake ending) does not call it. Unset: nothing. */
+    std::function<void(int64_t now_ms)> on_display_gone;
     /* The unit reconnects its RAMSES framework: a participant session the display no longer serves (one it kept
      * over a restart of this side, or one whose fetches it stopped completing). Called at every kReconnectAfter-th
      * recovery in a row of a target whose renderer never subscribes, or of a stalled fetch (above), at most once per
@@ -901,6 +906,8 @@ private:
     bool console_live_ = true;               /* console_live_since, as last logged */
     /* Why the next loss of a shown target is, when its state does not say. */
     std::string loss_hint_;
+    /* An incident logged as the display service gone (on_display_gone). */
+    bool gone_logged_ = false;
     uint64_t status_gen_ = 0;
 };
 

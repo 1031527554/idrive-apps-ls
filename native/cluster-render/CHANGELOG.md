@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+When the cluster's display service goes away while the map or another app's
+layers are shown, the log keeps the 30 s before it second by second, as it
+does for a removal.
+
 ## 0.8.19
 
 Build checks guard against timed-wait clock mismatches on iDrive 7.
