@@ -279,6 +279,7 @@ bool SlotManager::fall_back(int i, const std::string &why, int64_t now_ms)
     specs_[i].scene_id = specs_[i].fallback_scene_id;
     specs_[i].fallback_scene_id = 0;
     t.ladder = 0;
+    status_gen_++;
     return true;
 }
 
@@ -436,6 +437,7 @@ void SlotManager::move_hold(int i, uint64_t slot, const std::string &why, int64_
         note_loss(i, "moved with the box to another slot", now_ms, true);
     take_down(i, now_ms);
     spec.slot = slot;
+    status_gen_++;
     t.verdict = false;
     t.removed_ms = -1;
     t.not_ready = 0;
@@ -521,6 +523,8 @@ void SlotManager::log_incident(int i, TargetState s, Holder h, const std::string
     log_warn("INCIDENT target %s lost: %s%s, since-shown %lld s", specs_[i].name.c_str(), why.c_str(), budget.c_str(),
              (long long)(t.incident_shown_ms / 1000));
     t.incident_logged = true;
+    if (s == TargetState::Unavailable)
+        gone_logged_ = true;
 }
 
 void SlotManager::set(int i, TargetState s, Holder h, const std::string &reason, int64_t now_ms, int64_t retry_ms)
@@ -560,6 +564,8 @@ void SlotManager::set(int i, TargetState s, Holder h, const std::string &reason,
                  target_state_name(s), target_state_name(st.state), reason.empty() ? "" : ": ", reason.c_str(),
                  (unsigned long long)specs_[i].scene_id, (unsigned long long)specs_[i].slot,
                  rows_text(specs_[i].slot).c_str());
+    if (st.state != s || st.holder != h || st.reason != reason)
+        status_gen_++;
     if (st.state != s)
         t_[i].since_ms = now_ms;
     st.state = s;
@@ -586,6 +592,7 @@ void SlotManager::take_down(int i, int64_t now_ms)
     t.still_mapped_ms = -1;
     t.unmapped_ms = -1;
     t.status.rendering = Rendering::None;
+    status_gen_++;
 }
 
 void SlotManager::drop_scene(int i)
@@ -596,6 +603,7 @@ void SlotManager::drop_scene(int i)
     subs_.erase(specs_[i].scene_id);
     t_[i].scene = false;
     t_[i].resend_due = false;
+    status_gen_++;
 }
 
 void SlotManager::republish(int i, int64_t now_ms)
@@ -607,6 +615,7 @@ void SlotManager::republish(int i, int64_t now_ms)
     scenes_->unpublish(spec);
     subs_[spec.scene_id] = Subscribers();   /* its renderer subscribes again */
     t.scene_ms = now_ms;
+    status_gen_++;
     std::string err;
     if (scenes_->publish(spec, &err))
         return;
@@ -691,6 +700,7 @@ bool SlotManager::prepare(int i, int64_t now_ms)
         t.scene_ms = now_ms;
         t.fresh_retries = 0;
         subs_[spec.scene_id] = Subscribers();
+        status_gen_++;
     }
     auto r = released_.find(spec.scene_id);
     if (r != released_.end()) {
@@ -945,6 +955,8 @@ void SlotManager::drop_kept(const char *why, int64_t now_ms)
 
 void SlotManager::on_availability(bool up, int64_t now_ms)
 {
+    if (!slots_.empty())
+        status_gen_++;
     slots_.clear();
     away_.clear();
     disabled_.clear();
@@ -976,6 +988,7 @@ void SlotManager::on_availability(bool up, int64_t now_ms)
     }
     for (Target &t : t_)
         t.verdict = false;
+    gone_logged_ = false;
     /* The display is gone, and with it every mapping: nothing to release. */
     for (size_t i = 0; i < t_.size(); i++) {
         t_[i].requested = false;
@@ -988,6 +1001,9 @@ void SlotManager::on_availability(bool up, int64_t now_ms)
         set((int)i, t_[i].wanted ? TargetState::Unavailable : TargetState::Idle, Holder::None,
             t_[i].wanted ? "display service not available" : "", now_ms);
     }
+    if (gone_logged_ && on_display_gone)
+        on_display_gone(now_ms);
+    gone_logged_ = false;
 }
 
 void SlotManager::on_shown(uint64_t scene_id, int64_t now_ms)
@@ -1391,8 +1407,16 @@ void SlotManager::on_slots(const std::vector<SlotInfo> &slots, int64_t now_ms)
                 parked.push_back(Parked{(int)i, s.content, was});
         }
     }
-    for (auto &kv : rows)
-        slots_[kv.first].swap(kv.second);
+    for (auto &kv : rows) {
+        std::vector<SlotInfo> &dst = slots_[kv.first];
+        bool same = dst.size() == kv.second.size();
+        for (size_t k = 0; same && k < dst.size(); k++)
+            same = dst[k].status == kv.second[k].status && dst[k].content == kv.second[k].content &&
+                   dst[k].klass == kv.second[k].klass && dst[k].map_status == kv.second[k].map_status;
+        if (!same)
+            status_gen_++;
+        dst.swap(kv.second);
+    }
     for (const auto &mv : moves)
         move_hold(mv.first, mv.second.first, mv.second.second, now_ms);
     /* A hold's contents ahead of ours: joined while it acquires, left once
@@ -1914,6 +1938,7 @@ void SlotManager::verify(int i, int64_t now_ms)
                      spec.name.c_str());
         }
         st.rendering = r;
+        status_gen_++;
     }
     if (r != Rendering::Checking || st.state != TargetState::Shown || now_ms - t.check_ms < kVerifyMs ||
         !spec.follows.empty())
@@ -2008,6 +2033,7 @@ void SlotManager::on_subscription(uint64_t scene, bool subscribed, bool unknown,
                                   int64_t now_ms)
 {
     sub_lines_++;
+    status_gen_++;
     const int i = by_published(scene);
     const std::string who = guid.empty() ? std::string("(no guid)") : guid;
     const char *what = subscribed ? "subscribed to" : "unsubscribed from";
@@ -2041,6 +2067,7 @@ void SlotManager::on_renderer_gone(const std::string &guid, int64_t now_ms)
 {
     for (auto &kv : subs_)
         if (kv.second.erase(guid)) {
+            status_gen_++;
             const int i = by_published(kv.first);
             if (i >= 0)
                 t_[i].watch_ms = now_ms;
@@ -2090,6 +2117,22 @@ std::string SlotManager::rendering_text(int i, int64_t now_ms) const
     }
 }
 
+std::string SlotManager::rendering_state(int i) const
+{
+    const Target &t = t_[i];
+    switch (t.status.rendering) {
+    case Rendering::Verified: {
+        auto s = subs_.find(specs_[i].scene_id);
+        return (s == subs_.end() || s->second.empty()) ? "rendered"
+                                                       : "rendered:" + s->second.begin()->first;
+    }
+    case Rendering::Checking: return "checking";
+    case Rendering::Unobservable: return "unobservable";
+    default:
+        return t.kept ? "kept" : t.loaded ? "loaded" : t.scene && !t.requested ? "published" : "";
+    }
+}
+
 std::string SlotManager::renderer_text(int64_t now_ms) const
 {
     std::string console = console_text ? "renderer console: " + console_text(now_ms) + "\n" : std::string();
@@ -2101,6 +2144,14 @@ std::string SlotManager::renderer_text(int64_t now_ms) const
     if (!sub_lines_)
         return "renderer: subscription not observable: no RAMSES subscription line read since start\n" + console;
     return "renderer: " + std::to_string(sub_lines_) + " subscription lines read since start\n" + console;
+}
+
+std::string SlotManager::renderer_state(int64_t now_ms) const
+{
+    std::string s = std::to_string(sub_lines_);
+    if (console_live_since)
+        s += console_live_since(now_ms) < 0 ? "|quiet" : "|live";
+    return s + "\n";
 }
 
 }  // namespace crs

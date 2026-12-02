@@ -111,6 +111,7 @@ public:
 
     VideoLayer(uint32_t id, int target, uint64_t seq, crk::UploadPacer &pacer, int atlas_effect, int block_effect,
                const VideoParams &p, int64_t now_ms);
+    LayerKind layer_kind() const override { return LayerKind::Video; }
     const char *kind() const override { return "video"; }
     static const char *size_error(uint32_t w, uint32_t h);
     size_t frame_bytes() const { return atlas_bytes_; }
@@ -139,10 +140,8 @@ public:
     int64_t wake_in_ms(int64_t now_ms) const override;
     std::string stats() const override;
     WriteStats write_stats() const override;
-    size_t buffer_bytes() const override
-    {
-        return g_ ? atlas_bytes_ + (p_.pan_blocks ? 2 * packed_.size() : 0) : 0;
-    }
+    uint64_t budget_holds() const override { return held_budget_; }
+    size_t buffer_bytes() const override;
     bool fades() const override { return true; }
 
     const VideoParams &video() const { return p_; }
@@ -258,6 +257,7 @@ private:
 
     Stage stage_exact(int64_t now_ms, bool fresh);
     Stage stage_blocks(int64_t now_ms, bool fresh);
+    bool ensure_block_resources();
     size_t write_packed(const std::vector<crk::PixelRect> &rects, bool whole, bool fill, bool *written);
     void show_blocks(bool on);
     void drop_objects();
@@ -301,6 +301,8 @@ private:
     bool buffer_stale_ = false, parked_ = false, first_ = false, source_ = false;
     std::vector<uint8_t> block_src_, packed_;
     std::vector<uint8_t> block_mask_, block_scratch_;   /* always_packed's blocks to write, packed */
+    std::vector<crk::PixelRect> packed_out_;
+    std::vector<size_t> packed_open_, packed_next_;
     /* hidden_: the tiles hidden this tick (hiding_: any is). held_: tiles a
      * plan left unwritten under cover that differ from the frame past the
      * threshold (held_n_ of them); held_plan_ the last plan's. */

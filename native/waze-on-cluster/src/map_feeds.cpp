@@ -126,9 +126,22 @@ size_t MapFeeds::poll_fds(std::vector<pollfd> *fds) const
 {
     const size_t first = fds->size();
     for (const MapFeed *f : {cluster_.get(), hud_.get()})
-        if (f)
+        if (f) {
             fds->push_back(pollfd{f->fd(), (short)(f->fd() >= 0 ? (POLLIN | (f->wants_write() ? POLLOUT : 0)) : 0), 0});
+            if (f->scale_fd() >= 0)
+                fds->push_back(pollfd{f->scale_fd(), POLLIN, 0});
+        }
     return first;
+}
+
+bool MapFeeds::connected() const
+{
+    return (!cluster_ || cluster_->connected()) && (!hud_ || hud_->connected());
+}
+
+bool MapFeeds::scaling_busy() const
+{
+    return (cluster_ && cluster_->scaling_busy()) || (hud_ && hud_->scaling_busy());
 }
 
 void MapFeeds::poll(int64_t now_ms)
@@ -138,6 +151,31 @@ void MapFeeds::poll(int64_t now_ms)
     if (hud_)
         hud_->poll(now_ms);
     feed_hud(now_ms);
+}
+
+bool MapFeeds::poll(int64_t now_ms, const std::vector<pollfd> &fds, size_t first)
+{
+    bool renderer_ev = false;
+    auto revents_for = [&](const MapFeed *f) -> short {
+        const int fd = f->fd();
+        if (fd < 0)
+            return 0;
+        for (size_t i = first; i < fds.size(); i++)
+            if (fds[i].fd == fd)
+                return fds[i].revents;
+        return POLLIN | POLLOUT;   /* newly created since poll_fds() */
+    };
+    for (MapFeed *f : {cluster_.get(), hud_.get()}) {
+        if (!f)
+            continue;
+        const bool was_conn = f->connected();
+        const short rev = revents_for(f);
+        f->poll(now_ms, rev);
+        if ((rev & (POLLIN | POLLHUP | POLLERR)) || f->connected() != was_conn)
+            renderer_ev = true;
+    }
+    feed_hud(now_ms);
+    return renderer_ev;
 }
 
 void MapFeeds::feed_hud(int64_t now_ms)

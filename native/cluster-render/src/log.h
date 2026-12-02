@@ -7,6 +7,7 @@
 
 #include <stdint.h>
 #include <sys/types.h>
+#include <atomic>
 #include <string>
 #include <vector>
 
@@ -14,7 +15,7 @@ namespace cld {
 
 extern int log_verbose;
 /* Errors logged so far (tests check it). */
-extern int log_errors;
+extern std::atomic<int> log_errors;
 /* The name each line carries in the journal. */
 extern const char *log_name;
 
@@ -39,6 +40,9 @@ void log_lines_since(uint64_t *seq, std::vector<std::string> *out);
  * failure is one warning to stderr and file logging stops; nothing else
  * changes. An empty path, or a second call, ends the previous file. */
 bool log_to_file(const std::string &path, size_t max_bytes, const char *name, const char *version);
+
+/* Waits until every line queued for the log file has been written. */
+void log_flush_file();
 
 /* The calls the log file goes through; host tests swap them to fail as a
  * read-only or full file system does. */

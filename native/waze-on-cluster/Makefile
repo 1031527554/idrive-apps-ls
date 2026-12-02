@@ -93,7 +93,7 @@ test-bin: $(CPP_TESTS)
 # set (077): every file they replace keeps the mode its service needs.
 NODE_TESTS = locate permissions file_mode mutation undo rollback_conf patch patchd_patch patchd_activate \
 	patchd_hud patchd_profile patchd_profile_write patchd_dlt patchd_reboot patchd_wifi wifi_band dlt_capture capture_host recovery \
-	recovery_lock inmem journal_keep logs collect_logs logs_fw units x86_flow aapd_locate aapd head_unit
+	recovery_lock recmgr_list inmem journal_keep logs collect_logs logs_fw units x86_flow aapd_locate aapd head_unit
 NODE_RUNS = $(addprefix node-,$(NODE_TESTS)) $(addprefix node-rollback.,$(ROLLBACK_PART_IDS))
 
 test-node:
@@ -127,9 +127,13 @@ test-x86:
 	docker run --rm --platform linux/amd64 --user "$$(id -u):$$(id -g)" -v "$(CURDIR):/w" -v "$(abspath $(CR)):/cr" -w /w $(IMAGE) \
 		make -s BUILD=$(BUILD)/x86 CR=/cr CXX=g++ JOBS=$(JOBS) test-x86-in-docker
 
+UNIT_CV_PRELOAD = /usr/local/lib/libunit_cv_monotonic.so
+
 test-x86-in-docker:
+	@grep -rnE '(->|\.)(wait_for|wait_until)[[:space:]]*\(' src; [ $$? -eq 1 ] || { \
+		echo "FAIL: std::condition_variable timed waits hang on iDrive 7 (CLOCK_MONOTONIC libstdc++)" >&2; exit 1; }
 	$(MAKE) -j$(JOBS) test-bin
-	$(MAKE) -j1 test-cpp
+	LD_PRELOAD=$(UNIT_CV_PRELOAD) $(MAKE) test-cpp
 
 test-firmware:
 	@test -n "$(ROOTFS)" || { echo "set ROOTFS (a copy of the unit's root file system)"; exit 2; }
@@ -254,13 +258,17 @@ target:
 target-in-docker: $(T)/waze-on-cluster $(T)/libwocpatch.so
 
 # The in-memory carplay patch (preload/wocpatch.c, PATCH.md "In memory"):
-# C, no C++ runtime, exports nothing, libc only.
-PRELOAD_FLAGS = -std=gnu99 -O2 -g -Wall -Wextra -Werror -fPIC -fvisibility=hidden -D_FORTIFY_SOURCE=2
-PRELOAD_LINK = -shared -Wl,-z,now -Wl,-z,relro -Wl,--no-undefined
+# C, no C++ runtime, libc and libdl only; exports only the open functions its
+# redirects take.
+PRELOAD_FLAGS = -std=gnu99 -Os -msse4.2 -mpopcnt -mtune=intel -Wall -Wextra -Werror -fPIC -fvisibility=hidden -D_FORTIFY_SOURCE=2 -ffunction-sections -fdata-sections -fno-asynchronous-unwind-tables
+PRELOAD_LINK = -shared -Wl,-z,now -Wl,-z,relro -Wl,--no-undefined -Wl,--gc-sections
+# dlsym (the redirects' next open functions) is in libdl on glibc 2.27
+PRELOAD_LIBS = -ldl
 
 $(T)/libwocpatch.so: preload/wocpatch.c
 	@mkdir -p $(@D)
-	gcc $(PRELOAD_FLAGS) $(PRELOAD_LINK) -o $@ $<
+	gcc $(PRELOAD_FLAGS) -g0 $(PRELOAD_LINK) -o $@ $< $(PRELOAD_LIBS)
+	strip --strip-unneeded $@
 
 # The library against a test program, in the unit's toolchain image.
 test-preload:
@@ -271,16 +279,17 @@ test-preload:
 test-preload-in-docker: $(BUILD)/preload/libwocpatch.so $(BUILD)/preload/libwocpatch-crash.so
 	gcc -std=gnu99 -O2 -fPIE -pie -Wl,--build-id -o $(BUILD)/preload/target preload/test/target.c
 	gcc -std=gnu99 -O2 -fPIC -shared -o $(BUILD)/preload/libthread.so preload/test/thread.c -lpthread
+	g++ -O2 -fPIE -pie -Wl,--build-id -o $(BUILD)/preload/ifstream preload/test/ifstream.cpp
 	sh preload/test/preload_test.sh $(abspath $(BUILD)/preload/libwocpatch.so) $(abspath $(BUILD)/preload/target) $(abspath $(BUILD)/preload/work)
 
 # A test build that aborts once it has applied: an armed start that crashes.
 $(BUILD)/preload/libwocpatch-crash.so: preload/wocpatch.c
 	@mkdir -p $(@D)
-	gcc $(PRELOAD_FLAGS) -DWOC_TEST_CRASH $(PRELOAD_LINK) -o $@ $<
+	gcc $(PRELOAD_FLAGS) -DWOC_TEST_CRASH $(PRELOAD_LINK) -o $@ $< $(PRELOAD_LIBS)
 
 $(BUILD)/preload/libwocpatch.so: preload/wocpatch.c
 	@mkdir -p $(@D)
-	gcc $(PRELOAD_FLAGS) $(PRELOAD_LINK) -o $@ $<
+	gcc $(PRELOAD_FLAGS) $(PRELOAD_LINK) -o $@ $< $(PRELOAD_LIBS)
 
 # Link-only stubs exporting the unit libraries' symbols. Each carries the real
 # SONAME, so the binary records the right DT_NEEDED.
@@ -308,20 +317,26 @@ STUBS = $(T)/stub/libmfxhw64.so $(T)/stub/libva.so.1 $(T)/stub/libva-drm.so.1 \
         $(T)/stub/libias-media_transport-avb_ufipc_bridge.so.1
 
 # Each source compiles once, in parallel, with its header dependencies.
-WOC_FLAGS = $(CXXFLAGS) $(CPPFLAGS) -DWOC_VERSION='"$(VERSION)"' -pthread
+WOC_FLAGS = $(filter-out -g -O2,$(CXXFLAGS)) -g0 -O3 -msse4.2 -mpopcnt -mtune=intel -fvisibility=hidden -ffunction-sections -fdata-sections -flto $(CPPFLAGS) -pthread
+WOC_LINK  = -Wl,--dynamic-linker=/lib/ld-linux-x86-64.so.2 -Wl,--gc-sections -Wl,--as-needed
 
-$(T)/obj/cr/%.o: $(CR)/%.cpp component.json
+$(T)/obj/src/main.o $(T)/obj/src/refused.o: $(T)/obj/%.o: %.cpp component.json
+	@mkdir -p $(@D)
+	g++ $(WOC_FLAGS) -DWOC_VERSION='"$(VERSION)"' -MD -MP -c -o $@ $<
+
+$(T)/obj/cr/%.o: $(CR)/%.cpp
 	@mkdir -p $(@D)
 	g++ $(WOC_FLAGS) -MD -MP -c -o $@ $<
 
-$(T)/obj/%.o: %.cpp component.json
+$(T)/obj/%.o: %.cpp
 	@mkdir -p $(@D)
 	g++ $(WOC_FLAGS) -MD -MP -c -o $@ $<
 
 -include $(wildcard $(T)/obj/*/*.d $(T)/obj/cr/*/*.d)
 
 $(T)/waze-on-cluster: $(call objs,$(SRC),$(T)/obj) $(STUBS)
-	g++ $(WOC_FLAGS) -Wl,--dynamic-linker=/lib/ld-linux-x86-64.so.2 -o $@ $^
+	g++ $(WOC_FLAGS) $(WOC_LINK) -o $@ $^
+	strip $@
 	$(PYTHON) $(CR)/dcsm/tools/abi.py check $@ $(CR)/dcsm/abi/libvsomeip3.so.3.symbols   # loader, glibc/libstdc++ limits
 	$(PYTHON) tools/woc_abi.py check-imports $@ --prefix MFX va ias_ -- \
 		abi/libmfx.symbols abi/libva.symbols abi/libva-drm.symbols abi/libias_avb.symbols

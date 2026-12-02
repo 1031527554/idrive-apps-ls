@@ -189,9 +189,10 @@ within one budget (`src/governor.h`, `kit/upload_pacer.h`):
 - **What the log keeps.** One `INCIDENT` line each time a shown target is
   lost (why, the cap and ceiling, how long it was shown) and when it is
   back (put back after a lock, asked for in full, or shown again by the
-  cluster). On a removal, the 30 s before it second by second: KB written,
-  budget holds, offer-to-flush time and the deepest TCP send queue on the
-  head unit with its peer; once a minute, a summary of the same. In the car
+  cluster). On a removal, and when the display service goes away while a
+  target is shown, the 30 s before it second by second: KB written, budget
+  holds, offer-to-flush time and the deepest TCP send queue on the head
+  unit with its peer; once a minute, a summary of the same. In the car
   logs none of these rose reliably before a removal, so none steers the
   cap.
 - Within the cap the top layers write first. A video frame whose exact

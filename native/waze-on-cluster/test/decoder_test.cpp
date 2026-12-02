@@ -276,6 +276,16 @@ int main()
         r.feed(nullptr, false, 5);
         expect(r.frames.size() == 12 && r.frames[10] == 4 && r.frames[11] == 0,
                "after forget_last the last picture again is packed, then the same");
+        /* Pictures differing only within level_bits rounding (4 vs 5, 254 vs 255)
+         * come out as same without repacking; crossing a rounding boundary packs. */
+        r.feed(nullptr, false, 4);
+        r.feed(nullptr, false, 5);
+        r.feed(nullptr, false, 254);
+        r.feed(nullptr, false, 255);
+        r.feed(nullptr, false, 253);
+        expect(r.frames.size() == 17 && r.frames[12] == 0 && r.frames[13] == 0 && r.frames[14] == 255 &&
+                   r.frames[15] == 0 && r.frames[16] == 252,
+               "rounded-level same_picture absorbs sub-rounding LSB noise");
     }
     {
         Run r("", 0, true);
@@ -483,6 +493,23 @@ int main()
                "part with src_crop: each picture in the part's rect of its crop");
     }
     {
+        /* A part VPP's reset returns a positive warning for (e.g.
+         * MFX_WRN_INCOMPATIBLE_VIDEO_PARAM = 5): accepted, not refused. */
+        Run rw("");
+        fake_msdk::reset_status = 5;
+        fake_msdk::reset_faults = 1;
+        rw.dec.set_part(host);
+        rw.part = host;
+        rw.ow = 936;
+        rw.oh = 432;
+        rw.sequence(kCarPlay, 2, 1);
+        expect(count("vpp-reset 24,0,1040,480 936x432") == 1 && count("vpp 24,0,1040,480") == 2 &&
+                   rw.pictures == std::vector<uint8_t>({1, 2}),
+               "reset warning (sts > 0): part accepted, not refused");
+        fake_msdk::reset_status = 0;
+        fake_msdk::reset_faults = 0;
+    }
+    {
         /* A part VPP's reset refuses: logged, VPP reset whole, the pictures
          * whole, not asked again in the sequence; asked again in the next
          * (a larger stream). */
@@ -572,6 +599,23 @@ int main()
                "a VPP run failing with a part: VPP reset whole, the part not asked again");
         expect(count("vpp-out shifted") == 0, "a VPP run failing with a part: GPU copy kept");
     });
+    {
+        /* A B slice switches the running sequence to display order at the next
+         * SPS; flush()/stop() clears reorder so a fresh stream without B slices
+         * starts in decoding order again. */
+        Run r("");
+        r.feed(kCarPlay, true, 1);
+        expect(!r.dec.display_order(), "reorder: initial sequence starts in decoding order");
+        /* Real B-slice NAL (type 1, first_mb=0, slice_type=6) appended to a fake frame. */
+        const uint8_t b_nal[] = {0x00, 0x00, 0x00, 0x01, 0x01, 0x9e, 0x45, 0xe4, 0x27, 0xff, 0x63, 0x41};
+        std::string err;
+        r.dec.feed(b_nal, sizeof b_nal, r.sink(), &err, true, true);
+        r.feed(kCarPlay, true, 2);
+        expect(r.dec.display_order(), "reorder: B slice switches the next SPS to display order");
+        r.dec.flush(r.sink());
+        r.feed(kCarPlay, true, 3);
+        expect(!r.dec.display_order(), "reorder: reset on stop/flush so a new stream returns to decoding order");
+    }
     if (failures) {
         fprintf(stderr, "decoder_test: %d failures\n", failures);
         return 1;

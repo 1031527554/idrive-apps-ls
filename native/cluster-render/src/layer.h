@@ -77,6 +77,8 @@ struct LayerParams {
 
 enum class Stage { Idle, Wrote, Failed };
 
+enum class LayerKind { Video, Image, Effect, Mesh, Text };
+
 /* What a layer's stage() wrote since the layer was made: frames (a video's)
  * or images written, their bytes, writes or flushes that failed, and stages
  * held back by the byte budget. */
@@ -120,6 +122,7 @@ private:
     std::map<std::string, Value> values_;
     std::set<std::string> linked_;
     size_t floats_ = 0;
+    bool any_dirty_ = false;
 };
 
 class Layer {
@@ -135,6 +138,7 @@ public:
     uint32_t id() const { return id_; }
     int target() const { return target_; }
     uint64_t seq() const { return seq_; }
+    virtual LayerKind layer_kind() const = 0;
     virtual const char *kind() const = 0;
 
     LayerParams params;
@@ -215,6 +219,7 @@ public:
     /* A line for the status: what it wrote. */
     virtual std::string stats() const { return ""; }
     virtual WriteStats write_stats() const { return WriteStats(); }
+    virtual uint64_t budget_holds() const { return 0; }
     /* Pixel bytes its buffers hold in the scene; 0 when not attached. */
     virtual size_t buffer_bytes() const { return 0; }
 
@@ -296,6 +301,7 @@ public:
 
     ImageLayer(uint32_t id, int target, uint64_t seq, crk::UploadPacer &pacer, int effect, uint32_t w, uint32_t h,
                uint32_t fps, Sampling sampling, int64_t now_ms);
+    LayerKind layer_kind() const override { return LayerKind::Image; }
     const char *kind() const override { return "image"; }
     static const char *size_error(uint32_t w, uint32_t h);
 
@@ -317,6 +323,7 @@ public:
     int64_t wake_in_ms(int64_t now_ms) const override;
     std::string stats() const override;
     WriteStats write_stats() const override;
+    uint64_t budget_holds() const override { return held_budget_; }
     size_t buffer_bytes() const override { return g_ ? (size_t)w_ * h_ * 4 : 0; }
     bool fades() const override { return true; }
     void occlude(Coverage *cov, const Shown &s) override;
@@ -377,6 +384,7 @@ class EffectLayer : public Layer {
 public:
     EffectLayer(uint32_t id, int target, uint64_t seq, crk::UploadPacer &pacer, int effect, uint32_t time_fps,
                 int64_t now_ms);
+    LayerKind layer_kind() const override { return LayerKind::Effect; }
     const char *kind() const override { return "effect"; }
 
     static const size_t kMaxUniforms = Uniforms::kMaxNames;

@@ -691,16 +691,27 @@ static void repeats()
         r.pump(50);
         const uint32_t map = a.video(lo, vo);
         r.pump(100);
+        std::vector<uint8_t> last;
         for (int i = 0; i < 6; i++) {
-            const std::vector<uint8_t> f = atlas(10 + i * 40);
-            a.frame(map, f.data(), f.size(), (uint64_t)i + 1);
+            last = atlas(10 + i * 40);
+            a.frame(map, last.data(), last.size(), (uint64_t)i + 1);
             r.pump(50);
         }
+        std::vector<uint8_t> got;
         const std::string st = r.svc->server().status_text(r.now);
         const std::vector<const Layer *> v = r.svc->compositor().layers();
         ok("shared frames: each frame through the layer's buffer, shown and written",
            has(st, "6 frames through its shared buffer of 2 slots") && ea.layer[map] == "shown" && v.size() == 1 &&
-               v[0]->write_stats().frames >= 1);
+               v[0]->write_stats().frames >= 1 && a.latest(map, &got) && got == last);
+        /* Legacy JSON "slot" notification stays accepted for older clients. */
+        {
+            Raw raw(r.path);
+            raw.send("{\"op\":\"hello\",\"app\":\"legacy\",\"proto\":1}");
+            r.pump(20);
+            raw.send("{\"op\":\"slot\",\"ref\":99,\"slot\":0}");
+            r.pump(20);
+            ok("shared frames: legacy JSON slot op remains accepted", has(raw.events(), "no shared frames for this layer"));
+        }
     }
 #endif
     {
@@ -1696,9 +1707,8 @@ static void preload()
     ok("preload: preload 0: released", e.target["panel"] == "idle" && r.port.releases == 1);
 
     /* Wanted while loaded, its slot held by another app's content: its
-     * writes the budget holds tick the loop at the frame rate until they
-     * go. */
-    Rig b(64 * 1024);
+     * writes the budget holds wait at the pacer's deadline until they go. */
+    Rig b(100 * 1024);
     cr::Client d("preload", b.path);
     Events f;
     f.wire(d);
@@ -1721,9 +1731,11 @@ static void preload()
     whole.assign(whole.size(), 91);
     d.pixels(pic, {}, whole.data(), whole.size());
     b.pump(10);
-    const bool held = b.svc->compositor().pending(1), fast = b.svc->timeout_ms(b.now) < 250;
-    ok("preload: wanted while loaded, the slot another app's: a write held by the budget ticks the loop fast",
-       waits && held && fast);
+    const bool held = b.svc->compositor().pending(1), paced = b.svc->timeout_ms(b.now) == 250;
+    b.pump(700);
+    const bool soon = b.svc->compositor().pending(1) && b.svc->timeout_ms(b.now) < 250;
+    ok("preload: wanted while loaded, the slot another app's: a write held by the budget wakes at its pacer deadline",
+       waits && held && paced && soon);
     b.pump(5000);
     ok("preload: once it has gone, idle again", !b.svc->compositor().pending(1) && b.svc->timeout_ms(b.now) == 250);
 }
@@ -3432,7 +3444,7 @@ static void text_helper()
     label.color(red);
     r.pump(100);
     ok("text: its colour a uniform, the glyphs not written again",
-       q && q->uniforms.at("u_color") == std::vector<float>({1, 0, 0, 0.5f}) && q->glyph_writes == settled);
+       q && q->uniforms.at("u_color") == std::vector<float>({0.5f, 0, 0, 0.5f}) && q->glyph_writes == settled);
 
     /* A string the service would refuse is refused here, the last one
      * kept, and after the service restarts the layer comes back with it. */
@@ -3996,6 +4008,77 @@ static void fresh_frames()
     }
 }
 
+/* Static shown targets idle at 250 ms; active work (time_fps, fade, video
+ * frame clock) tightens timeout_ms; status.txt is written on state change and
+ * skipped while only ages or periodic counts tick. */
+static void idle_cadence_and_status_file()
+{
+    char tmpl[] = "/tmp/crs-status-XXXXXX";
+    const std::string dir = mkdtemp(tmpl) ? tmpl : "/tmp";
+    const std::string status_path = dir + "/status.txt";
+    Rig r;
+    r.sc.status_path = status_path;
+    r.sc.fade_ms = 200;
+    r.svc.reset();
+    r.start();
+    int periodic_lines = 0;
+    r.svc->slots().console_text = [&periodic_lines](int64_t now_ms) {
+        return std::to_string(periodic_lines) + " lines (ramses.Periodic " + std::to_string(periodic_lines) +
+               "), the last " + std::to_string((now_ms / 1000) % 2) + " s ago";
+    };
+    r.svc->slots().console_live_since = [](int64_t) { return 0; };
+
+    cr::Client c("static-app", r.path);
+    Events ev;
+    ev.wire(c);
+    r.clients = {&c};
+    r.pump(50);
+
+    cr::LayerOptions lo;
+    lo.target = "panel";
+    lo.w = 200;
+    lo.h = 100;
+    cr::EffectOptions eo;
+    eo.fs = "#version 100\nprecision mediump float;\nvoid main() { gl_FragColor = vec4(1.0); }\n";
+    const uint32_t fx = c.effect(lo, eo);
+    r.pump(500);   /* shown and faded in */
+    ok("static shown target: does not spin at 30 Hz",
+       ev.layer[fx] == "shown" && r.svc->timeout_ms(r.now) == 250);
+
+    /* Advance past 1 s so status.txt is written once, then record inode/mtime. */
+    r.pump(1100);
+    struct stat st0, st1;
+    const bool written0 = stat(status_path.c_str(), &st0) == 0;
+    for (int i = 0; i < 6; i++) {
+        periodic_lines++;
+        r.port.refresh_slots();
+        r.pump(1100);
+    }
+    const bool written1 = stat(status_path.c_str(), &st1) == 0;
+    ok("status.txt: not rewritten across seconds while only ages and periodic counts tick",
+       written0 && written1 && st0.st_ino == st1.st_ino && st0.st_size == st1.st_size);
+
+    /* Adding a timed effect tightens timeout_ms and changes status.txt. */
+    cr::EffectOptions timed = eo;
+    timed.time_fps = 30;
+    const uint32_t anim = c.effect(lo, timed);
+    r.pump(100);
+    const int fast_timeout = r.svc->timeout_ms(r.now);
+    r.pump(1100);
+    struct stat st2;
+    const bool written2 = stat(status_path.c_str(), &st2) == 0;
+    ok("active time_fps effect tightens timeout_ms and updates status.txt",
+       anim != 0 && fast_timeout > 0 && fast_timeout < 250 && written2 && st2.st_ino != st1.st_ino);
+
+    c.drop(anim);
+    r.pump(100);
+    ok("dropping timed effect returns shown static target to 250 ms cadence", r.svc->timeout_ms(r.now) == 250);
+
+    r.svc.reset();
+    unlink(status_path.c_str());
+    rmdir(dir.c_str());
+}
+
 int main()
 {
     signal(SIGPIPE, SIG_IGN);
@@ -4487,6 +4570,21 @@ int main()
         std::string first;
         std::getline(in, first);
         ok("a removal at 5000: the 30 s before logged, 4500 remembered", trace && first == "ceiling_kb 4500");
+        const uint64_t cap = lr.svc->compositor().governor().cap();
+        lines.clear();
+        cld::log_lines_since(&seq, &lines);
+        lr.svc->slots().on_display_gone(lr.now);
+        lines.clear();
+        cld::log_lines_since(&seq, &lines);
+        int traces = 0;
+        for (const std::string &l : lines)
+            traces += l.find("upload: the ") != std::string::npos && l.find(" s before, oldest first:") != std::string::npos;
+        lr.pump(1100);
+        std::ifstream in2(file);
+        std::string first2;
+        std::getline(in2, first2);
+        ok("the display service gone with a target shown: the 30 s before logged once, the cap and the ceiling kept",
+           traces == 1 && lr.svc->compositor().governor().cap() == cap && first2 == "ceiling_kb 4500");
         lr.svc.reset();
         if (std::system(("rm -rf " + dir).c_str()) != 0)
             std::printf("cleanup failed\n");
@@ -4522,6 +4620,7 @@ int main()
     text_helper();
     text_held();
     over_band();
+    idle_cadence_and_status_file();
     std::printf(failures ? "%d FAILED\n" : "all ok\n", failures);
     return failures ? 1 : 0;
 }

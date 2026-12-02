@@ -239,8 +239,9 @@ public:
      * render loop, so kept small. */
     static const size_t kMaxShader = 65536;
 
-    /* The byte budget all layers share starts at budget.max_bps (0: none)
-     * and follows the governor (governor.h). */
+    /* The byte budget all layers share starts at the governor's cap
+     * (budget.start_bps, else budget.max_bps; 0: none) and follows it
+     * (governor.h). */
     Compositor(Gpu *gpu, SlotManager *slots, const GovernorConfig &budget, int upload_burst_ms,
                const CompositorLimits &limits = CompositorLimits());
     ~Compositor() override;
@@ -365,6 +366,18 @@ public:
     /* After a change of a layer's scene objects outside stage(), so the next
      * flush carries it. */
     void touch(Layer *l);
+
+    /* Owner's cut-out id on the target (graph.h Graph::cutout): none of the
+     * service's layers on it draw inside r, nor inside any other cut-out
+     * there, so the display's own content shows through (a pop-up). Kept
+     * across the target's scenes; owner's go with owner (remove_owner).
+     * Null or empty r: that cut-out goes. False with *err, nothing changed,
+     * when the display can't cut layers or refused, or the target has
+     * kMaxCutouts already. */
+    bool cutout(uint64_t owner, int target, uint32_t id, const Rect *r, std::string *err);
+    static const size_t kMaxCutouts = 8;
+    /* Whether this display can cut layers (Gpu::cutouts). */
+    bool cutouts() { return gpu_->cutouts(); }
 
     /* A scene content, owned by a client (above); 0 with *err when the
      * target has one already. */
@@ -508,6 +521,16 @@ public:
         const Target &t = targets_[target];
         return t.held_back || t.held_n || t.dirty;
     }
+    /* A target needs frame-rate ticks (held uncover or pending flush,
+     * excluding budget holds which wake via wake_in_ms()). */
+    bool needs_tick(int target) const
+    {
+        const Target &t = targets_[target];
+        return t.held_n || t.dirty;
+    }
+    /* Monotonic generation incremented on structural, arrangement, or flush
+     * changes relevant to status reporting. */
+    uint64_t status_generation() const { return status_gen_; }
     /* Since when the target's uncover has waited; -1: none waits. */
     int64_t uncover_waiting_since(int target) const { return targets_[target].uncover_since; }
     /* The byte budget the targets without the HUD's share write from. */
@@ -522,7 +545,13 @@ public:
      * wait for the next. */
     void set_file_tick_ms(int ms) { file_tick_ms_ = ms; }
     /* How long a fade in or out takes; 0: none. */
-    void set_fade_ms(int ms) { fade_ms_ = ms; }
+    void set_fade_ms(int ms)
+    {
+        if (fade_ms_ != ms) {
+            fade_ms_ = ms;
+            mark_arrangement_dirty();
+        }
+    }
     /* Parts drawn more than once (instances); off refuses a part of
      * instances above 1 (cluster-render.conf instancing, id8_instancing). */
     void set_instancing(bool on) { instancing_ = on; }
@@ -588,6 +617,16 @@ private:
         bool held = false, eval_held = false;
         /* Its look may differ from flushed: in its target's touched list. */
         bool touched = false;
+        /* Cached arrangement inputs from the last arrange(). */
+        struct ArrSnap {
+            Klass klass = Klass::Content;
+            int z = 0;
+            uint32_t others_fps = 0;
+            bool visible = false, exclusive = false, prewarm = false, preload = false;
+            bool contend = false, guide_hold = true, yield = true;
+            bool ready = false, shown = false, refused = false;
+            bool have = true, clean = true, aref = false;
+        } arr_snap;
         std::map<std::pair<uint32_t, std::string>, uint32_t> binds;   /* (part, sampler) -> asset */
         std::map<std::pair<uint32_t, std::string>, uint32_t> links;   /* (part, uniform) -> value */
         uint32_t font = 0;     /* a text layer's font */
@@ -624,6 +663,8 @@ private:
         bool flushing = false;   /* slots_->flushing() at the last render() */
         int64_t key_tokens = 0;  /* its key bucket's bytes (refill_keys()) */
         std::unique_ptr<Graph> graph;
+        /* The cut-outs (cutout()), by owner and id. */
+        std::map<std::pair<uint64_t, uint32_t>, Rect> cuts;
         /* Or the scene of a scene content's file: which content's, its
          * serial, and its files' bytes. */
         std::unique_ptr<FileScene> file;
@@ -688,6 +729,10 @@ private:
         uint32_t held_n = 0;
         /* Layers whose look changed since its last flush that went. */
         std::vector<uint32_t> touched;
+        /* Cached slot snapshot from the last arrange(). */
+        TargetState last_slot_state = TargetState::Idle;
+        Rendering last_rendering = Rendering();
+        bool last_kept = false;
         /* The occlusion walk's layers above the lowest video, by draw
          * order: kept to save allocating it each tick. */
         std::vector<std::pair<int32_t, uint32_t>> walk;
@@ -887,6 +932,9 @@ private:
     bool edge_effects();
     /* The edge of the host whose rect holds e's video on target ti, or none. */
     VideoEdge edge_for(int ti, const Entry &e) const;
+    int cut_fx_ = 0;   /* the cut-outs' quads (cutout()), compiled at the first */
+    /* The target's cut-outs to its scene; false where it refused them. */
+    bool apply_cuts(Target &t);
     int atlas_view_fx_ = 0, block_view_fx_ = 0;   /* the composite's, made with the first one */
     std::string plan_error_;   /* why the last reconcile changed nothing; logged once */
     std::map<uint32_t, Entry> layers_;
@@ -946,13 +994,27 @@ private:
     /* The live, shown host from layers into target ti that e's video is the
      * hosted producer's (marked, another client's); null: none. */
     const LayerHost *layer_host_of(int ti, const Entry &e) const;
+    void mark_arrangement_dirty()
+    {
+        arrangement_dirty_ = true;
+        status_gen_++;
+    }
+    bool arrangement_needed(int64_t now_ms) const;
+    const crk::UploadPacer &pacer_for(int target) const;
     std::vector<Target> targets_;
     uint32_t next_id_ = 1;
     uint64_t seq_ = 0;
     uint64_t host_serial_ = 0;
+    uint64_t status_gen_ = 1;
+    bool arrangement_dirty_ = true;
     int64_t now_ms_ = 0;
     std::vector<FpsRequest> fps_requests_;
     bool capped_ = false;   /* a video's clock may be held: cap_videos() has work */
+    std::vector<Layer *> staged_scratch_;
+    std::vector<Asset *> staged_assets_scratch_;
+    std::vector<Canvas *> staged_canvases_scratch_;
+    std::vector<uint32_t> held_scratch_;
+    std::set<uint32_t> canvas_changed_scratch_;
 };
 
 }  // namespace crs
